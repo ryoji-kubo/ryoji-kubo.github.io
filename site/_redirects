@@ -1,0 +1,2 @@
+# Preserve / and explicit .html URLs with HTML normalization disabled.
+/ /index.html 200

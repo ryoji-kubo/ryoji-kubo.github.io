@@ -1,7 +1,13 @@
 # Ryoji Kubo’s academic website
 
-A small academic homepage for `ryoji-kubo.github.io`. Plain HTML and
-CSS, system fonts, no JavaScript, no package installation, and no build step.
+A small academic homepage for <https://ryojikubo.com/>. Plain HTML and CSS,
+system fonts, no JavaScript, and no application build step. Static files live
+in `site/`; GitHub stores the source and history.
+
+Cloudflare Workers Static Assets is prepared as the new host. Migration is
+pending: the existing GitHub Pages workflow is retained until the Cloudflare
+custom domain has been tested. The checked-in Wrangler configuration initially
+enables only the temporary `workers.dev` address, with version URLs disabled.
 
 ## Preview locally
 
@@ -23,6 +29,8 @@ development tool; the published website has no runtime dependencies.
 | Edit powerlifting, the places map, or other personal notes | [`site/personal.html`](site/personal.html) |
 | Adjust typography, colors, or spacing | [`site/styles.css`](site/styles.css) |
 | Add a portrait, CV, or paper PDF | `site/assets/` |
+| Configure Cloudflare static asset hosting | [`wrangler.jsonc`](wrangler.jsonc) |
+| Update search engine URLs when adding a page | Canonical/Open Graph tags in the HTML and [`site/sitemap.xml`](site/sitemap.xml) |
 
 Profile icons appear beneath the name and affiliation. Publications include
 short summaries and venue/preprint labels. News, Awards, Teaching, and
@@ -38,43 +46,126 @@ git diff --check
 ```
 
 The offline check catches broken local HTML links, missing assets, duplicate IDs,
-and basic document omissions. It does not validate external URLs or replace a
+basic document omissions, canonical/Open Graph inconsistencies, and sitemap or
+robots sitemap-reference errors. It does not validate external URLs or replace a
 browser review. Check the page on desktop and mobile, with keyboard navigation,
 and at 200% zoom after layout changes.
 
-## Publish on GitHub Pages
+## Deploy with Cloudflare Workers Builds
 
-1. In the repository’s **Settings → Pages → Build and deployment**, select
-   **GitHub Actions** as the source. The workflow is already included; skip the
-   suggested templates.
-2. Run the checks above, then commit and push from the repository root:
+After reviewing and committing the preparation, push it to `main` and connect
+the existing repository under **Cloudflare → Workers & Pages → Create
+application → GitHub**. Choose a Worker, not a Pages project. Authorize the
+Cloudflare Workers & Pages GitHub App for this repository.
 
-   ```sh
-   git add site/ .github/workflows/pages.yml scripts/ README.md .gitignore .editorconfig
-   git diff --cached --stat
-   git commit -m "Publish academic website"
-   git push origin main
-   ```
+| Setting | Value |
+| --- | --- |
+| Worker name | `ryojikubo-website` (must match Wrangler) |
+| Production branch | `main` |
+| Root directory | Repository root (`/`), not `site/` |
+| Build command | `python3 scripts/check_site.py` |
+| Deploy command | `npx --yes wrangler@4 deploy` |
+| Preview builds | Disabled in **Settings → Build → Branch control** |
 
-3. Open **Actions → Check and deploy website** and wait for the deployment to
-   succeed. Visit <https://ryoji-kubo.github.io/>. If Pages was enabled after the
-   push, use **Run workflow** on `main` to start it again.
+The build command validates the existing files; it does not compile anything.
+Cloudflare supplies Python and Node in its build environment and handles build
+authentication. No package manifest, Worker script, assets binding, or GitHub
+API-token secret is needed. Wrangler is a deployment tool fetched by `npx`.
+The command follows Wrangler 4 updates; an exact version can be used if needed.
 
-Later pushes to `main` publish updates automatically. Pull requests run the
-checks without deploying. To undo a published change, revert its commit and push
-the revert.
+Select **Save and Deploy**, then test the provided address of the form
+`https://ryojikubo-website.<account-subdomain>.workers.dev`. Check `/`,
+`/index.html`, `/personal.html`, both pages' navigation, the portrait, icons,
+map, stylesheet, `/robots.txt`, and `/sitemap.xml`. A missing URL must return
+404. Confirm the deployed commit matches `main`. Future pushes to `main`
+automatically run the validation and deploy only if it succeeds. Cloudflare's
+validation is necessary because its build does not wait for GitHub Actions.
 
-Expected address: <https://ryoji-kubo.github.io/>. The repository name must match
-your GitHub username. Only `site/` is deployed. The source repository also
-contains the publishing workflow, maintenance scripts, README, and editor/Git configuration.
-All committed files are visible if the repository is public.
+For a Cloudflare-compatible local preview, use a supported Node release
+(currently Node 22.12 or later) and run:
+
+```sh
+npx --yes wrangler@4 dev --local
+```
+
+The Python preview needs no Node or package installation, but does not emulate
+Cloudflare routing. `assets.html_handling: "none"` preserves `.html` URLs.
+`site/_redirects` internally serves `/index.html` at `/` with status 200.
+Unknown paths return 404; there is no single-page-app fallback.
+
+## Complete the domain migration
+
+Do this only after the temporary deployment works and the live cutover is
+approved. Save the existing DNS records first and keep GitHub Pages published
+during testing. In the Worker, use **Settings → Domains & Routes → Add → Custom
+Domain** for `ryojikubo.com`. At cutover, replace the four GitHub Pages apex A
+records with Cloudflare's managed Worker record. Do not point the domain at
+`workers.dev`. If the dashboard cannot replace the existing records, remove
+only those four A records immediately before adding the custom domain.
+
+Check that the domain and certificate are active and both pages load over
+HTTPS. Cached DNS may still reach GitHub Pages, so retain its domain setting
+and deployment through the old TTL and verify from another network before
+retiring it. A brief DNS or certificate transition is still possible.
+
+Configure a **Redirect Rule** for `www.ryojikubo.com` that preserves path and
+query string and redirects both HTTP and HTTPS to `https://ryojikubo.com` with
+status 301. Replace the old `www` GitHub CNAME with a **proxied** A record
+`www → 192.0.2.0`, as documented for Cloudflare originless redirects. Make the
+rule ready before changing this record. Enable **SSL/TLS → Edge Certificates
+→ Always Use HTTPS** after certificates work.
+
+After the custom domain works, record its route in Wrangler so later deploys
+preserve it. When the temporary testing address is no longer needed, use:
+
+```json
+"workers_dev": false,
+"preview_urls": false,
+"routes": [
+  { "pattern": "ryojikubo.com", "custom_domain": true }
+]
+```
+
+These are top-level fields to merge into the existing configuration, retaining
+the name, compatibility date, and assets settings. Keep preview builds disabled;
+`preview_urls` controls version URLs, not the separate branch Preview feature.
+Remove any existing branch Previews if they were created. Verify that old test
+URLs no longer serve the site after deployment.
+
+Only after Cloudflare is verified, replace the GitHub Pages workflow with a
+validation-only workflow, preserving checks on pushes and pull requests. Then
+unpublish Pages in **GitHub → Settings → Pages**, and disable its publishing
+source. Unpublishing alone is insufficient while a Pages deploy workflow can
+publish again. The old `ryoji-kubo.github.io` site will cease serving the
+website; Cloudflare cannot redirect a hostname owned by GitHub.
+
+Repository renaming and private visibility can follow separately. The Worker
+name and public domain do not depend on the repository name. After renaming,
+update the local Git remote, verify the GitHub App still has repository access,
+and confirm a new push triggers a Cloudflare deployment. Reconnect the renamed
+repository in the Worker's build settings if necessary; keep the same Worker.
+
+Only `site/` is deployed. All committed files remain visible while the source
+repository is public. To undo a content change, revert its commit and push;
+avoid reverting deployment configuration to the temporary migration state.
+
+Static asset requests and storage are currently free. Workers Free allows
+20,000 assets, 25 MiB per file, and 3,000 build minutes per month. Stay on the
+Free plan; this site needs no paid add-ons. Domain renewal remains separate.
+
+References: [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/),
+[custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
+[HTML handling](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/),
+[redirect rules](https://developers.cloudflare.com/rules/url-forwarding/),
+[static asset billing](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/),
+[asset limits](https://developers.cloudflare.com/workers/platform/limits/), and
+[build limits](https://developers.cloudflare.com/workers/ci-cd/builds/limits-and-pricing/).
+Checked 2026-12-01.
 
 The root `.gitignore` allows only these website and maintenance paths; other
 root files and folders stay local. New assets within `site/` are included
 automatically. To intentionally share a new top-level path, add an exception to
 `.gitignore` first.
-
-These steps follow [GitHub’s Pages setup instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## Icons
 

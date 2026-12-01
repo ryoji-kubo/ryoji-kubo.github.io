@@ -3,6 +3,7 @@
 !/.gitignore
 !/.editorconfig
 !/README.md
+!/wrangler.jsonc
 !/site/
 !/.github/
 /.github/*
@@ -23,3 +24,6 @@ __pycache__/
 .venv/
 node_modules/
 .cache/
+.wrangler/
+.dev.vars
+.dev.vars.*

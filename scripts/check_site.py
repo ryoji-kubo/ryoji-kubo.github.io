@@ -5,9 +5,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import sys
+import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1] / "site"
+ORIGIN = "https://ryojikubo.com"
 
 
 class Page(HTMLParser):
@@ -23,6 +25,9 @@ class Page(HTMLParser):
         self.description = ""
         self.title = ""
         self.in_title = False
+        self.in_head = False
+        self.canonicals = []
+        self.open_graph = {}
 
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
@@ -33,15 +38,26 @@ class Page(HTMLParser):
             self.ids.add(value)
         if tag == "html":
             self.lang = attrs.get("lang")
+        if tag == "head":
+            self.in_head = True
         if tag == "h1":
             self.h1_count += 1
         if tag == "title":
-            self.in_title = True
+            self.in_title = self.in_head
+        if tag == "link" and "canonical" in attrs.get("rel", "").split():
+            self.canonicals.append(attrs.get("href", ""))
         if tag == "meta":
             if attrs.get("name") == "viewport":
                 self.viewport = attrs.get("content", "")
             if attrs.get("name") == "description":
                 self.description = attrs.get("content", "")
+            prop = attrs.get("property", "")
+            if prop.startswith("og:"):
+                if prop in self.open_graph:
+                    self.errors.append("Duplicate Open Graph property: " + prop)
+                self.open_graph[prop] = attrs.get("content", "")
+                if prop == "og:image":
+                    self.refs.append(attrs.get("content", ""))
         if tag == "img" and "alt" not in attrs:
             self.errors.append("Image missing alt attribute")
         if "data-draft" in attrs:
@@ -53,6 +69,8 @@ class Page(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        if tag == "head":
+            self.in_head = False
 
     def handle_data(self, data):
         if self.in_title:
@@ -76,6 +94,19 @@ def main():
             page.errors.append("Missing responsive viewport")
         if page.h1_count != 1:
             page.errors.append("Expected exactly one h1")
+        relative = path.relative_to(ROOT).as_posix()
+        canonical = ORIGIN + ("/" if relative == "index.html" else "/" + relative)
+        if page.canonicals != [canonical]:
+            page.errors.append("Expected one canonical URL: " + canonical)
+        for prop, value in (("og:url", canonical), ("og:type", "website"),
+                            ("og:title", page.title.strip()),
+                            ("og:description", page.description)):
+            if page.open_graph.get(prop) != value:
+                page.errors.append("Missing or mismatched " + prop)
+        if not page.open_graph.get("og:image", "").startswith(ORIGIN + "/"):
+            page.errors.append("Expected a local HTTPS Open Graph image")
+        if not page.open_graph.get("og:image:alt"):
+            page.errors.append("Missing Open Graph image description")
         pages[path.resolve()] = page
 
     if (ROOT / "index.html").resolve() not in pages:
@@ -92,9 +123,10 @@ def main():
             except ValueError:
                 page.errors.append("Invalid URL: " + reference)
                 continue
-            if url.scheme in ("https", "http", "mailto", "tel") or url.netloc:
+            same_site = url.netloc == urlsplit(ORIGIN).netloc
+            if not same_site and (url.scheme in ("https", "http", "mailto", "tel") or url.netloc):
                 continue
-            if url.scheme:
+            if url.scheme and not same_site:
                 page.errors.append("Unexpected URL scheme: " + reference)
                 continue
             if url.path.startswith("/"):
@@ -118,13 +150,30 @@ def main():
                     page.errors.append("Missing local fragment: " + reference)
 
     failures = 0
+    try:
+        sitemap = ET.parse(ROOT / "sitemap.xml")
+        ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+        locations = [node.text for node in sitemap.findall(ns + "url/" + ns + "loc")]
+        expected = [url for page in pages.values() for url in page.canonicals]
+        if sitemap.getroot().tag != ns + "urlset" or sorted(locations) != sorted(expected):
+            raise ValueError("URLs must list each page's canonical exactly once")
+    except (OSError, ET.ParseError, ValueError, TypeError) as error:
+        print("FAIL sitemap.xml: " + str(error))
+        failures += 1
+    try:
+        robots = (ROOT / "robots.txt").read_text(encoding="utf-8").splitlines()
+        if "Sitemap: " + ORIGIN + "/sitemap.xml" not in robots:
+            raise ValueError("Missing canonical sitemap reference")
+    except (OSError, ValueError) as error:
+        print("FAIL robots.txt: " + str(error))
+        failures += 1
     for page in pages.values():
         for error in page.errors:
             print("FAIL {}: {}".format(page.path.relative_to(ROOT), error))
             failures += 1
     if failures:
         return 1
-    print("PASS: {} HTML page(s); local references and document checks.".format(len(pages)))
+    print("PASS: {} HTML page(s); local references, metadata, sitemap, and robots checks.".format(len(pages)))
     print("External URLs and visual accessibility require separate review.")
     return 0
 
