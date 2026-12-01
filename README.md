@@ -4,10 +4,11 @@ A small academic homepage for <https://ryojikubo.com/>. Plain HTML and CSS,
 system fonts, no JavaScript, and no application build step. Static files live
 in `site/`; GitHub stores the source and history.
 
-Cloudflare Workers Static Assets is prepared as the new host. Migration is
-pending: the existing GitHub Pages workflow is retained until the Cloudflare
-custom domain has been tested. The checked-in Wrangler configuration initially
-enables only the temporary `workers.dev` address, with version URLs disabled.
+Cloudflare Workers Static Assets now serves `https://ryojikubo.com`. The apex
+domain passed HTTPS and asset checks on 2026-12-01. The `www` redirect, HTTP-to-HTTPS
+redirect, and GitHub Pages retirement are still pending. Wrangler records the
+apex custom domain and keeps the temporary `workers.dev` address available during
+the transition, with version URLs disabled.
 
 ## Preview locally
 
@@ -94,6 +95,9 @@ Cloudflare routing. `assets.html_handling: "none"` preserves `.html` URLs.
 Unknown paths return 404; there is no single-page-app fallback.
 
 ## Complete the domain migration
+
+The apex cutover below has been completed and verified. Retain these instructions
+for reference; continue with the redirects and retirement steps.
 
 Do this only after the temporary deployment works and the live cutover is
 approved. Save the existing DNS records first and keep GitHub Pages published
