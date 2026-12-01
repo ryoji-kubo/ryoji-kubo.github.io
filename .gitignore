@@ -9,7 +9,7 @@
 /.github/*
 !/.github/workflows/
 /.github/workflows/*
-!/.github/workflows/pages.yml
+!/.github/workflows/check.yml
 !/scripts/
 /scripts/*
 !/scripts/check_site.py
